@@ -1,0 +1,32 @@
+{{define "search_results"}}
+<div class="rows">
+  {{if .Error}}
+  <p class="empty">{{.Error}}</p>
+  {{else if not .Results}}
+  <p class="empty">No matches for “{{.Query}}”.</p>
+  {{else}}
+  {{range .Results}}
+  <article class="row">
+    <div class="info">
+      <div class="title">{{.Title}}</div>
+      <div class="meta">
+        {{if .Uploader}}<span>{{.Uploader}}</span>{{end}}
+        {{with fmtDuration .Duration}}<span>{{.}}</span>{{end}}
+        {{if not .CanRip}}<span>{{if .Duration}}over 8:00{{else}}length unknown{{end}}</span>{{end}}
+      </div>
+    </div>
+    <div class="actions">
+      {{if .CanRip}}
+      <form method="post" action="/jobs">
+        <input type="hidden" name="url" value="{{.URL}}">
+        <button class="btn" type="submit">Rip to MP3</button>
+      </form>
+      {{else}}
+      <span class="btn disabled">{{if .Duration}}Too long{{else}}Unknown length{{end}}</span>
+      {{end}}
+    </div>
+  </article>
+  {{end}}
+  {{end}}
+</div>
+{{end}}

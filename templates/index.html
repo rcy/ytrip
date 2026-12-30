@@ -37,6 +37,10 @@
     }
     h1 { margin: 0; font-size: 30px; letter-spacing: -0.02em; }
     .tagline { margin: 8px 0 0 50px; color: var(--muted); }
+    [hidden] { display: none !important; }
+    .tabs { display: inline-flex; gap: 4px; margin-bottom: 14px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 11px; }
+    .tab { padding: 7px 14px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .tab.active { background: var(--surface-2); border-color: var(--border); color: var(--text); }
     form.rip-form { display: flex; gap: 10px; margin-bottom: 16px; }
     .rip-form input {
       flex: 1; min-width: 0;
@@ -125,6 +129,10 @@
     .btn:hover { border-color: var(--accent); background: #1f2633; }
     .btn.ghost { color: var(--muted); }
     .btn.ghost:hover { color: var(--text); }
+    .btn.disabled { opacity: .45; cursor: default; }
+    .btn.disabled:hover { border-color: var(--border); background: var(--surface-2); }
+    button.btn { font-family: inherit; cursor: pointer; }
+    .actions form { margin: 0; }
     footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 32px; color: #5b6577; font-size: 12px; }
     footer span { overflow-wrap: anywhere; }
     footer a { color: var(--muted); text-decoration: none; }
@@ -147,13 +155,25 @@
       <span class="logo" aria-hidden="true">♪</span>
       <h1>ytrip</h1>
     </div>
-    <p class="tagline">Paste a YouTube link (8 minutes max), get an MP3 on disk.</p>
+    <p class="tagline">Paste a YouTube link or search (8 minutes max), get an MP3 on disk.</p>
   </header>
 
-  <form class="rip-form" method="post" action="/jobs">
+  <div class="tabs" role="tablist" aria-label="Input mode">
+    <button type="button" class="tab active" data-mode="url" role="tab" aria-selected="true">URL</button>
+    <button type="button" class="tab" data-mode="search" role="tab" aria-selected="false">Search</button>
+  </div>
+
+  <form class="rip-form" id="url-form" method="post" action="/jobs">
     <input type="url" name="url" placeholder="https://www.youtube.com/watch?v=…" required autofocus autocomplete="off" spellcheck="false" aria-label="URL to rip">
     <button type="submit">Rip to MP3</button>
   </form>
+
+  <form class="rip-form" id="search-form" hidden>
+    <input type="search" id="search-input" name="q" placeholder="Search YouTube, e.g. rick astley never gonna give you up" required autocomplete="off" spellcheck="false" aria-label="Search YouTube">
+    <button type="submit">Search</button>
+  </form>
+
+  <section id="search-results" hidden></section>
 
   {{if .Notice}}<div class="notice {{.NoticeClass}}">{{.Notice}}</div>{{end}}
 
@@ -185,6 +205,41 @@
   }
 
   if (isActive()) timer = setTimeout(refresh, 700);
+
+  const tabs = document.querySelectorAll('.tab');
+  const urlForm = document.getElementById('url-form');
+  const searchForm = document.getElementById('search-form');
+  const searchInput = document.getElementById('search-input');
+  const searchResults = document.getElementById('search-results');
+
+  function setMode(mode) {
+    tabs.forEach((tab) => {
+      const active = tab.dataset.mode === mode;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    urlForm.hidden = mode !== 'url';
+    searchForm.hidden = mode !== 'search';
+    searchResults.hidden = mode !== 'search';
+    if (mode === 'search') searchInput.focus();
+    else urlForm.querySelector('input').focus();
+  }
+
+  tabs.forEach((tab) => tab.addEventListener('click', () => setMode(tab.dataset.mode)));
+
+  searchForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const q = searchInput.value.trim();
+    if (!q) return;
+    searchResults.hidden = false;
+    searchResults.innerHTML = '<p class="empty">Searching…</p>';
+    try {
+      const res = await fetch('/search?q=' + encodeURIComponent(q), { cache: 'no-store' });
+      searchResults.innerHTML = await res.text();
+    } catch (_) {
+      searchResults.innerHTML = '<p class="empty">Search failed.</p>';
+    }
+  });
 })();
 </script>
 </body>

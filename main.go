@@ -106,7 +106,7 @@ func run() error {
 		return fmt.Errorf("start river ui: %w", err)
 	}
 
-	_, handler, err := newServer(db, riverClient, ui, mediaDir, *workers, logger)
+	_, handler, err := newServer(db, riverClient, ui, ytdlpPath, mediaDir, *workers, logger)
 	if err != nil {
 		return err
 	}

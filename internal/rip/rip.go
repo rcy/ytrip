@@ -38,6 +38,82 @@ type rejectError struct {
 
 func (e *rejectError) Error() string { return e.msg }
 
+// SearchResult is a single match from a YouTube search.
+type SearchResult struct {
+	ID       string
+	URL      string
+	Title    string
+	Uploader string
+	Duration float64
+}
+
+// CanRip reports whether the result is within the duration limit and has a
+// known duration.
+func (r SearchResult) CanRip() bool {
+	return r.Duration > 0 && r.Duration <= maxDurationSeconds
+}
+
+// Search runs a YouTube search with yt-dlp and returns up to limit matches.
+// It only fetches search metadata, not the videos themselves.
+func Search(ctx context.Context, ytdlpPath, query string, limit int) ([]SearchResult, error) {
+	if _, err := os.Stat(ytdlpPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("yt-dlp is not installed at %s yet", ytdlpPath)
+		}
+		return nil, fmt.Errorf("check yt-dlp: %w", err)
+	}
+
+	cmd := exec.CommandContext(ctx, ytdlpPath,
+		"--flat-playlist",
+		"--no-warnings",
+		"--js-runtimes", "node",
+		"--print", "%(id)j\t%(title)j\t%(url)j\t%(uploader)j\t%(duration)j",
+		fmt.Sprintf("ytsearch%d:%s", limit, query),
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = 10 * time.Second
+
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, fmt.Errorf("yt-dlp search failed: %s", msg)
+	}
+
+	var results []SearchResult
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) < 5 {
+			continue
+		}
+		res := SearchResult{
+			ID:       decodeJSONString(fields[0]),
+			Title:    decodeJSONString(fields[1]),
+			URL:      decodeJSONString(fields[2]),
+			Uploader: decodeJSONString(fields[3]),
+			Duration: decodeJSONFloat(fields[4]),
+		}
+		if res.URL == "" && res.ID != "" {
+			res.URL = "https://www.youtube.com/watch?v=" + res.ID
+		}
+		if res.Title == "" || res.URL == "" {
+			continue
+		}
+		results = append(results, res)
+	}
+	return results, nil
+}
+
 // Args is the River job payload: just the URL to rip.
 type Args struct {
 	URL string `json:"url"`

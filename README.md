@@ -1,6 +1,6 @@
 # ytrip
 
-Paste a YouTube (or any yt-dlp-supported) URL into a local web page and get an MP3 on disk. Jobs run through [River](https://riverqueue.com) backed by SQLite, so downloads are queued, deduplicated while active, retried on transient errors, and survive restarts.
+Paste a YouTube (or any yt-dlp-supported) URL, or search YouTube and pick a match, to get an MP3 on disk. Jobs run through [River](https://riverqueue.com) backed by SQLite, so downloads are queued, deduplicated while active, retried on transient errors, and survive restarts.
 
 ## Requirements
 
@@ -49,6 +49,7 @@ Pass app flags as container arguments, e.g. `docker run ... ytrip -workers 4`.
 - `data/ytrip.db` — SQLite database holding River's tables plus a `downloads` table with metadata for each rip (title, uploader, duration, filename, size, error).
 - `data/media/` — extracted MP3s, named `<title> [<video id>].mp3`.
 - `data/bin/yt-dlp` — the managed yt-dlp binary.
+- `GET /search?q=...` — metadata-only YouTube search (`yt-dlp --flat-playlist "ytsearch10:<q>"`), returning HTML match rows with a one-click "Rip to MP3" button. Matches over 8 minutes (or with unknown length) are shown disabled.
 - `POST /jobs` — inserts a `rip` River job and a matching `downloads` row in one transaction. `river.UniqueOpts` skips URLs that are already queued/running. Workers run `yt-dlp --no-playlist --js-runtimes node -x --audio-format mp3 --audio-quality 0 --embed-metadata`, then record the file and metadata. Videos longer than 8 minutes (or with unknown duration/live streams) are rejected before downloading and the job is cancelled without retries.
 - `GET /partials/downloads` — HTML fragment the page polls while jobs are active.
 - `update_ytdlp` periodic job — runs at startup and every 5 minutes; installs the latest yt-dlp release if the binary is missing, otherwise updates it to the nightly build (`yt-dlp --update-to nightly`). At most one update job is active at a time.

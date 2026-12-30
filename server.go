@@ -30,9 +30,16 @@ type Server struct {
 	db          *sql.DB
 	river       *river.Client[*sql.Tx]
 	mediaDir    string
+	ytdlpPath   string
 	workerCount int
 	logger      *slog.Logger
 	tmpl        *template.Template
+}
+
+type searchData struct {
+	Query   string
+	Results []rip.SearchResult
+	Error   string
 }
 
 type pageData struct {
@@ -44,7 +51,7 @@ type pageData struct {
 	WorkerCount int
 }
 
-func newServer(db *sql.DB, riverClient *river.Client[*sql.Tx], riverUI http.Handler, mediaDir string, workerCount int, logger *slog.Logger) (*Server, http.Handler, error) {
+func newServer(db *sql.DB, riverClient *river.Client[*sql.Tx], riverUI http.Handler, ytdlpPath, mediaDir string, workerCount int, logger *slog.Logger) (*Server, http.Handler, error) {
 	tmpl, err := template.New("").Funcs(template.FuncMap{
 		"fmtDuration": fmtDuration,
 		"fmtSize":     fmtSize,
@@ -58,6 +65,7 @@ func newServer(db *sql.DB, riverClient *river.Client[*sql.Tx], riverUI http.Hand
 		db:          db,
 		river:       riverClient,
 		mediaDir:    mediaDir,
+		ytdlpPath:   ytdlpPath,
 		workerCount: workerCount,
 		logger:      logger,
 		tmpl:        tmpl,
@@ -66,6 +74,7 @@ func newServer(db *sql.DB, riverClient *river.Client[*sql.Tx], riverUI http.Hand
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("POST /jobs", s.handleCreateJob)
+	mux.HandleFunc("GET /search", s.handleSearch)
 	mux.HandleFunc("GET /partials/downloads", s.handleDownloadsPartial)
 	mux.HandleFunc("GET /download/{id}", s.handleDownload)
 	if riverUI != nil {
@@ -92,6 +101,23 @@ func (s *Server) handleDownloadsPartial(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.render(w, "download_rows", data)
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" || len(q) > 200 {
+		s.render(w, "search_results", searchData{Error: "Enter a search query."})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	results, err := rip.Search(ctx, s.ytdlpPath, q, 10)
+	if err != nil {
+		s.logger.Error("youtube search", "q", q, "err", err)
+		s.render(w, "search_results", searchData{Query: q, Error: "Search failed. Check that yt-dlp is installed and try again."})
+		return
+	}
+	s.render(w, "search_results", searchData{Query: q, Results: results})
 }
 
 func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
