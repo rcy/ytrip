@@ -124,6 +124,7 @@ func (w *RipWorker) rip(ctx context.Context, target string) (*ripResult, error) 
 		"--no-playlist",
 		"--no-progress",
 		"--no-simulate",
+		"--js-runtimes", "node",
 		"-x",
 		"--audio-format", "mp3",
 		"--audio-quality", "0",

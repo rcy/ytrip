@@ -32,7 +32,7 @@ func run() error {
 		addr    = flag.String("addr", envOr("YTRIP_ADDR", ":8080"), "HTTP listen address")
 		dataDir = flag.String("data", envOr("YTRIP_DATA", "./data"), "data directory for the SQLite DB and media files")
 		workers = flag.Int("workers", 2, "number of concurrent download workers")
-		ytdlp   = flag.String("yt-dlp", envOr("YTRIP_YTDLP", "yt-dlp"), "yt-dlp binary (name in PATH or path)")
+		ytdlp   = flag.String("yt-dlp", envOr("YTRIP_YTDLP", "bin/yt-dlp"), "yt-dlp binary path")
 	)
 	flag.Parse()
 
@@ -75,6 +75,9 @@ func run() error {
 	}
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		logger.Warn("ffmpeg not found; yt-dlp needs it to extract MP3s", "err", err)
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		logger.Warn("node not found; yt-dlp uses --js-runtimes node for YouTube extraction", "err", err)
 	}
 
 	riverClient, err := newRiverClient(db, ytdlpPath, mediaDir, *workers, logger)
