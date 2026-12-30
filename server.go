@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+
+	"ytrip/internal/rip"
 )
 
 //go:embed templates/*.html
@@ -113,7 +115,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	res, err := s.river.InsertTx(ctx, tx, RipArgs{URL: target}, nil)
+	res, err := s.river.InsertTx(ctx, tx, rip.Args{URL: target}, nil)
 	if err != nil {
 		s.logger.Error("insert job", "url", target, "err", err)
 		s.redirectNotice(w, r, "unavailable")
@@ -209,6 +211,7 @@ func (s *Server) loadPageData(ctx context.Context, notice string) (pageData, err
 			break
 		}
 	}
+
 	switch notice {
 	case "queued":
 		data.Notice, data.NoticeClass = "Queued. It'll start ripping in a moment.", "ok"

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"ytrip/internal/jobstate"
 )
 
 // Download is a row in the downloads table joined with its River job state.
@@ -24,11 +26,7 @@ type Download struct {
 
 // Active reports whether the River job is still queued or in progress.
 func (d Download) Active() bool {
-	switch d.State {
-	case "available", "pending", "running", "scheduled", "retryable":
-		return true
-	}
-	return false
+	return jobstate.IsActive(d.State)
 }
 
 // Status is the human-readable state shown in the UI.

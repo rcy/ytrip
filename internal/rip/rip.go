@@ -1,4 +1,6 @@
-package main
+// Package rip implements the River job that downloads a URL with yt-dlp and
+// extracts an MP3 into the media directory.
+package rip
 
 import (
 	"bytes"
@@ -16,42 +18,37 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/rivertype"
+
+	"ytrip/internal/jobstate"
 )
 
 const (
-	ripKind        = "rip"
+	kind           = "rip"
 	metaLinePrefix = "ytrip-meta\t"
 	fileLinePrefix = "ytrip-file\t"
 )
 
-// RipArgs is the River job payload: just the URL to rip.
-type RipArgs struct {
+// Args is the River job payload: just the URL to rip.
+type Args struct {
 	URL string `json:"url"`
 }
 
-func (RipArgs) Kind() string { return ripKind }
+func (Args) Kind() string { return kind }
 
 // InsertOpts deduplicates URLs that are already queued or running. Retries use
 // River's default retry policy and max attempts.
-func (RipArgs) InsertOpts() river.InsertOpts {
+func (Args) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
 		UniqueOpts: river.UniqueOpts{
-			ByArgs: true,
-			ByState: []rivertype.JobState{
-				rivertype.JobStateAvailable,
-				rivertype.JobStatePending,
-				rivertype.JobStateRunning,
-				rivertype.JobStateScheduled,
-				rivertype.JobStateRetryable,
-			},
+			ByArgs:  true,
+			ByState: jobstate.ActiveStates(),
 		},
 	}
 }
 
-// RipWorker downloads a URL with yt-dlp and extracts an MP3 into MediaDir.
-type RipWorker struct {
-	river.WorkerDefaults[RipArgs]
+// Worker downloads a URL with yt-dlp and extracts an MP3 into MediaDir.
+type Worker struct {
+	river.WorkerDefaults[Args]
 
 	DB       *sql.DB
 	MediaDir string
@@ -59,7 +56,7 @@ type RipWorker struct {
 	Logger   *slog.Logger
 }
 
-type ripResult struct {
+type result struct {
 	Title    string
 	Uploader string
 	Duration float64
@@ -68,7 +65,7 @@ type ripResult struct {
 	Size     int64
 }
 
-func (w *RipWorker) Work(ctx context.Context, job *river.Job[RipArgs]) error {
+func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 	logger := w.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -97,7 +94,7 @@ func (w *RipWorker) Work(ctx context.Context, job *river.Job[RipArgs]) error {
 	return nil
 }
 
-func (w *RipWorker) recordSuccess(ctx context.Context, jobID int64, res *ripResult) error {
+func (w *Worker) recordSuccess(ctx context.Context, jobID int64, res *result) error {
 	out, err := w.DB.ExecContext(ctx,
 		`UPDATE downloads
 		 SET title = ?, uploader = ?, duration = ?, filename = ?, file_size = ?, error = '', updated_at = ?
@@ -118,7 +115,14 @@ func (w *RipWorker) recordSuccess(ctx context.Context, jobID int64, res *ripResu
 }
 
 // rip runs yt-dlp and parses the final filepath and metadata from its output.
-func (w *RipWorker) rip(ctx context.Context, target string) (*ripResult, error) {
+func (w *Worker) rip(ctx context.Context, target string) (*result, error) {
+	if _, err := os.Stat(w.YTDLP); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("yt-dlp is not installed at %s yet; run the yt-dlp update job to install it", w.YTDLP)
+		}
+		return nil, fmt.Errorf("check yt-dlp: %w", err)
+	}
+
 	outputTemplate := filepath.Join(w.MediaDir, "%(title).120s [%(id)s].%(ext)s")
 	cmd := exec.CommandContext(ctx, w.YTDLP,
 		"--no-playlist",
@@ -150,7 +154,7 @@ func (w *RipWorker) rip(ctx context.Context, target string) (*ripResult, error) 
 		return nil, fmt.Errorf("yt-dlp failed: %s", msg)
 	}
 
-	res := &ripResult{}
+	res := &result{}
 	foundFile := false
 	for _, line := range strings.Split(stdout.String(), "\n") {
 		line = strings.TrimRight(line, "\r")

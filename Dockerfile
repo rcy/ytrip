@@ -12,17 +12,12 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ytrip .
 
 # ---- runtime ----
 FROM alpine:3.22
-ARG YTDLP_VERSION=latest
 
+# yt-dlp is not baked into the image: the app installs it into /data/bin/yt-dlp
+# on first start (or via the "Update to nightly" button). Python 3 is required
+# to run the yt-dlp zipapp.
 RUN set -eux; \
     apk add --no-cache ca-certificates ffmpeg nodejs python3 tzdata; \
-    if [ "$YTDLP_VERSION" = "latest" ]; then \
-        url="https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"; \
-    else \
-        url="https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp"; \
-    fi; \
-    wget -qO /usr/local/bin/yt-dlp "$url"; \
-    chmod 755 /usr/local/bin/yt-dlp; \
     addgroup -S ytrip; \
     adduser -S -G ytrip -h /data ytrip; \
     mkdir -p /data; \
@@ -31,8 +26,7 @@ RUN set -eux; \
 COPY --from=build /out/ytrip /usr/local/bin/ytrip
 
 ENV YTRIP_ADDR=:8080 \
-    YTRIP_DATA=/data \
-    YTRIP_YTDLP=/usr/local/bin/yt-dlp
+    YTRIP_DATA=/data
 
 USER ytrip
 VOLUME ["/data"]

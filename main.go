@@ -18,6 +18,9 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riversqlite"
 	"riverqueue.com/riverui"
+
+	"ytrip/internal/rip"
+	"ytrip/internal/ytdlp"
 )
 
 func main() {
@@ -32,7 +35,7 @@ func run() error {
 		addr    = flag.String("addr", envOr("YTRIP_ADDR", ":8080"), "HTTP listen address")
 		dataDir = flag.String("data", envOr("YTRIP_DATA", "./data"), "data directory for the SQLite DB and media files")
 		workers = flag.Int("workers", 2, "number of concurrent download workers")
-		ytdlp   = flag.String("yt-dlp", envOr("YTRIP_YTDLP", "bin/yt-dlp"), "yt-dlp binary path")
+		//ytdlpFlag = flag.String("yt-dlp", os.Getenv("YTRIP_YTDLP"), "path to the managed yt-dlp binary (default <data>/bin/yt-dlp)")
 	)
 	flag.Parse()
 
@@ -51,6 +54,8 @@ func run() error {
 		return fmt.Errorf("create media dir: %w", err)
 	}
 
+	ytdlpPath := filepath.Join(absData, "bin", "yt-dlp")
+
 	db, err := openDB(filepath.Join(absData, "ytrip.db"))
 	if err != nil {
 		return err
@@ -67,12 +72,6 @@ func run() error {
 		return err
 	}
 
-	ytdlpPath := *ytdlp
-	if resolved, err := exec.LookPath(*ytdlp); err != nil {
-		logger.Warn("yt-dlp not found; downloads will fail until it is installed", "binary", *ytdlp, "err", err)
-	} else {
-		ytdlpPath = resolved
-	}
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		logger.Warn("ffmpeg not found; yt-dlp needs it to extract MP3s", "err", err)
 	}
@@ -147,11 +146,15 @@ func run() error {
 
 func newRiverClient(db *sql.DB, ytdlpPath, mediaDir string, workerCount int, logger *slog.Logger) (*river.Client[*sql.Tx], error) {
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &RipWorker{
+	river.AddWorker(workers, &rip.Worker{
 		DB:       db,
 		MediaDir: mediaDir,
 		YTDLP:    ytdlpPath,
 		Logger:   logger,
+	})
+	river.AddWorker(workers, &ytdlp.UpdateWorker{
+		Path:   ytdlpPath,
+		Logger: logger,
 	})
 
 	client, err := river.NewClient(riversqlite.New(db), &river.Config{
@@ -160,6 +163,17 @@ func newRiverClient(db *sql.DB, ytdlpPath, mediaDir string, workerCount int, log
 		},
 		Workers: workers,
 		Logger:  logger,
+		// Check for yt-dlp updates every 5 minutes, starting immediately at
+		// startup (which bootstraps the initial download if it's missing).
+		PeriodicJobs: []*river.PeriodicJob{
+			river.NewPeriodicJob(
+				river.PeriodicInterval(5*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) {
+					return ytdlp.UpdateArgs{}, nil
+				},
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+		},
 		// Downloads can take a while; the River default is only 1 minute.
 		JobTimeout: 15 * time.Minute,
 		// Keep the job history around so old downloads keep their state.
