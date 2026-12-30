@@ -26,7 +26,17 @@ const (
 	kind           = "rip"
 	metaLinePrefix = "ytrip-meta\t"
 	fileLinePrefix = "ytrip-file\t"
+
+	maxDurationSeconds = 8 * 60
 )
+
+// rejectError marks a permanent rejection (e.g. video too long). Jobs that fail
+// with one are cancelled instead of retried.
+type rejectError struct {
+	msg string
+}
+
+func (e *rejectError) Error() string { return e.msg }
 
 // Args is the River job payload: just the URL to rip.
 type Args struct {
@@ -60,7 +70,6 @@ type result struct {
 	Title    string
 	Uploader string
 	Duration float64
-	Path     string
 	Filename string
 	Size     int64
 }
@@ -82,6 +91,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 			logger.Error("record failure", "err", dbErr)
 		}
 		logger.Error("rip failed", "url", job.Args.URL, "err", msg)
+		if isReject(err) {
+			return river.JobCancel(errors.New(msg))
+		}
 		return errors.New(msg)
 	}
 
@@ -114,7 +126,8 @@ func (w *Worker) recordSuccess(ctx context.Context, jobID int64, res *result) er
 	return nil
 }
 
-// rip runs yt-dlp and parses the final filepath and metadata from its output.
+// rip checks the video metadata (rejecting anything over the length limit),
+// downloads the audio, and returns its metadata and final file info.
 func (w *Worker) rip(ctx context.Context, target string) (*result, error) {
 	if _, err := os.Stat(w.YTDLP); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -123,59 +136,17 @@ func (w *Worker) rip(ctx context.Context, target string) (*result, error) {
 		return nil, fmt.Errorf("check yt-dlp: %w", err)
 	}
 
-	outputTemplate := filepath.Join(w.MediaDir, "%(title).120s [%(id)s].%(ext)s")
-	cmd := exec.CommandContext(ctx, w.YTDLP,
-		"--no-playlist",
-		"--no-progress",
-		"--no-simulate",
-		"--js-runtimes", "node",
-		"-x",
-		"--audio-format", "mp3",
-		"--audio-quality", "0",
-		"--embed-metadata",
-		"-o", outputTemplate,
-		"--print", "before_dl:"+metaLinePrefix+"%(title)j\t%(uploader)j\t%(duration)j",
-		"--print", "after_move:"+fileLinePrefix+"%(filepath)s",
-		target,
-	)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	cmd.WaitDelay = 10 * time.Second
-
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = strings.TrimSpace(stdout.String())
-		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("yt-dlp failed: %s", msg)
+	res, err := w.probe(ctx, target)
+	if err != nil {
+		return nil, err
 	}
 
-	res := &result{}
-	foundFile := false
-	for _, line := range strings.Split(stdout.String(), "\n") {
-		line = strings.TrimRight(line, "\r")
-		switch {
-		case strings.HasPrefix(line, metaLinePrefix):
-			fields := strings.Split(strings.TrimPrefix(line, metaLinePrefix), "\t")
-			if len(fields) >= 3 {
-				res.Title = decodeJSONString(fields[0])
-				res.Uploader = decodeJSONString(fields[1])
-				res.Duration = decodeJSONFloat(fields[2])
-			}
-		case strings.HasPrefix(line, fileLinePrefix):
-			res.Path = strings.TrimSpace(strings.TrimPrefix(line, fileLinePrefix))
-			foundFile = true
-		}
-	}
-	if !foundFile || res.Path == "" {
-		return nil, errors.New("yt-dlp finished but did not report an output file")
+	outputPath, err := w.download(ctx, target)
+	if err != nil {
+		return nil, err
 	}
 
-	abs, err := filepath.Abs(res.Path)
+	abs, err := filepath.Abs(outputPath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve output path: %w", err)
 	}
@@ -194,6 +165,114 @@ func (w *Worker) rip(ctx context.Context, target string) (*result, error) {
 	res.Filename = filepath.Base(abs)
 	res.Size = st.Size()
 	return res, nil
+}
+
+// probe fetches the video metadata without downloading and enforces the
+// duration limit.
+func (w *Worker) probe(ctx context.Context, target string) (*result, error) {
+	cmd := exec.CommandContext(ctx, w.YTDLP,
+		"--no-playlist",
+		"--no-progress",
+		"--skip-download",
+		"--js-runtimes", "node",
+		"--print", metaLinePrefix+"%(title)j\t%(uploader)j\t%(duration)j",
+		target,
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = 10 * time.Second
+
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, fmt.Errorf("yt-dlp failed: %s", msg)
+	}
+
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if !strings.HasPrefix(line, metaLinePrefix) {
+			continue
+		}
+		res := &result{}
+		res.Title, res.Uploader, res.Duration = parseMetaLine(line)
+		if res.Duration <= 0 {
+			return nil, &rejectError{msg: "video duration is unknown or it is a live stream; refusing to download"}
+		}
+		if res.Duration > maxDurationSeconds {
+			return nil, &rejectError{msg: fmt.Sprintf("video is too long: %s (limit is %s)",
+				formatDuration(res.Duration), formatDuration(maxDurationSeconds))}
+		}
+		return res, nil
+	}
+	return nil, errors.New("yt-dlp did not report video metadata")
+}
+
+// download runs yt-dlp to extract the MP3 and returns the final output path.
+func (w *Worker) download(ctx context.Context, target string) (string, error) {
+	outputTemplate := filepath.Join(w.MediaDir, "%(title).120s [%(id)s].%(ext)s")
+	cmd := exec.CommandContext(ctx, w.YTDLP,
+		"--no-playlist",
+		"--no-progress",
+		"--no-simulate",
+		"--js-runtimes", "node",
+		"-x",
+		"--audio-format", "mp3",
+		"--audio-quality", "0",
+		"--embed-metadata",
+		"-o", outputTemplate,
+		"--print", "after_move:"+fileLinePrefix+"%(filepath)s",
+		target,
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = 10 * time.Second
+
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", fmt.Errorf("yt-dlp failed: %s", msg)
+	}
+
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if !strings.HasPrefix(line, fileLinePrefix) {
+			continue
+		}
+		if p := strings.TrimSpace(strings.TrimPrefix(line, fileLinePrefix)); p != "" {
+			return p, nil
+		}
+	}
+	return "", errors.New("yt-dlp finished but did not report an output file")
+}
+
+func parseMetaLine(line string) (title, uploader string, duration float64) {
+	fields := strings.Split(strings.TrimPrefix(line, metaLinePrefix), "\t")
+	if len(fields) < 3 {
+		return "", "", 0
+	}
+	return decodeJSONString(fields[0]), decodeJSONString(fields[1]), decodeJSONFloat(fields[2])
+}
+
+func isReject(err error) bool {
+	var reject *rejectError
+	return errors.As(err, &reject)
+}
+
+func formatDuration(seconds float64) string {
+	total := int(seconds + 0.5)
+	return fmt.Sprintf("%d:%02d", total/60, total%60)
 }
 
 func decodeJSONString(tok string) string {
