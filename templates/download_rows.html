@@ -1,0 +1,28 @@
+{{define "download_rows"}}
+<div class="rows" data-active="{{if .HasActive}}true{{else}}false{{end}}">
+  {{if not .Downloads}}
+  <p class="empty">Nothing ripped yet. Drop a link above to get started.</p>
+  {{end}}
+  {{range .Downloads}}
+  <article class="row">
+    <span class="pill {{.StatusClass}}">{{.Status}}</span>
+    <div class="info">
+      <div class="title">{{.DisplayTitle}}</div>
+      <div class="meta">
+        {{if .Uploader}}<span>{{.Uploader}}</span>{{end}}
+        {{with fmtDuration .Duration}}<span>{{.}}</span>{{end}}
+        {{with fmtSize .FileSize}}<span>{{.}}</span>{{end}}
+        {{with fmtTime .CreatedAt}}<span>{{.}}</span>{{end}}
+      </div>
+      {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+    </div>
+    {{if .Filename}}
+    <div class="actions">
+      <a class="btn" href="/download/{{.JobID}}" target="_blank" rel="noopener">Play</a>
+      <a class="btn ghost" href="/download/{{.JobID}}?dl=1">Download</a>
+    </div>
+    {{end}}
+  </article>
+  {{end}}
+</div>
+{{end}}

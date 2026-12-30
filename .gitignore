@@ -1,0 +1,6 @@
+/ytrip
+/data/
+*.db
+*.db-shm
+*.db-wal
+bin/yt-dlp
