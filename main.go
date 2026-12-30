@@ -17,6 +17,7 @@ import (
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riversqlite"
+	"riverqueue.com/riverui"
 )
 
 func main() {
@@ -95,7 +96,15 @@ func run() error {
 		}
 	}()
 
-	_, handler, err := newServer(db, riverClient, mediaDir, *workers, logger)
+	ui, err := newRiverUI(riverClient, logger)
+	if err != nil {
+		return err
+	}
+	if err := ui.Start(ctx); err != nil {
+		return fmt.Errorf("start river ui: %w", err)
+	}
+
+	_, handler, err := newServer(db, riverClient, ui, mediaDir, *workers, logger)
 	if err != nil {
 		return err
 	}
@@ -159,6 +168,18 @@ func newRiverClient(db *sql.DB, ytdlpPath, mediaDir string, workerCount int, log
 		return nil, fmt.Errorf("create river client: %w", err)
 	}
 	return client, nil
+}
+
+func newRiverUI(client *river.Client[*sql.Tx], logger *slog.Logger) (*riverui.Handler, error) {
+	h, err := riverui.NewHandler(&riverui.HandlerOpts{
+		Endpoints: riverui.NewEndpoints(client, nil),
+		Logger:    logger,
+		Prefix:    "/river",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create river ui: %w", err)
+	}
+	return h, nil
 }
 
 func envOr(key, fallback string) string {

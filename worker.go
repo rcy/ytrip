@@ -32,11 +32,10 @@ type RipArgs struct {
 
 func (RipArgs) Kind() string { return ripKind }
 
-// InsertOpts deduplicates URLs that are already queued or running and retries
-// transient failures a couple of times before giving up.
+// InsertOpts deduplicates URLs that are already queued or running. Retries use
+// River's default retry policy and max attempts.
 func (RipArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
-		MaxAttempts: 3,
 		UniqueOpts: river.UniqueOpts{
 			ByArgs: true,
 			ByState: []rivertype.JobState{

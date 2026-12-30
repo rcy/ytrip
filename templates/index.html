@@ -127,6 +127,8 @@
     .btn.ghost:hover { color: var(--text); }
     footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 32px; color: #5b6577; font-size: 12px; }
     footer span { overflow-wrap: anywhere; }
+    footer a { color: var(--muted); text-decoration: none; }
+    footer a:hover { color: var(--text); }
     @media (max-width: 520px) {
       main { padding-top: 36px; }
       .tagline { margin-left: 0; }
@@ -161,7 +163,7 @@
 
   <footer>
     <span>{{.MediaDir}}</span>
-    <span>{{.WorkerCount}} worker{{if ne .WorkerCount 1}}s{{end}}</span>
+    <span>{{.WorkerCount}} worker{{if ne .WorkerCount 1}}s{{end}} · <a href="/river/" target="_blank" rel="noopener">River UI →</a></span>
   </footer>
 </main>
 <script>

@@ -37,6 +37,7 @@ go build -o ytrip . && ./ytrip
 - `POST /jobs` — inserts a `rip` River job and a matching `downloads` row in one transaction. `river.UniqueOpts` skips URLs that are already queued/running. Workers run `yt-dlp --no-playlist -x --audio-format mp3 --audio-quality 0 --embed-metadata`, then record the file and metadata.
 - `GET /partials/downloads` — HTML fragment the page polls while jobs are active.
 - `GET /download/{jobID}` — streams the stored MP3; add `?dl=1` to force a download.
+- `GET /river/` — the embedded [River UI](https://github.com/riverqueue/riverui) for inspecting, retrying, and cancelling jobs.
 
 ## Notes
 

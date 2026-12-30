@@ -42,7 +42,7 @@ type pageData struct {
 	WorkerCount int
 }
 
-func newServer(db *sql.DB, riverClient *river.Client[*sql.Tx], mediaDir string, workerCount int, logger *slog.Logger) (*Server, http.Handler, error) {
+func newServer(db *sql.DB, riverClient *river.Client[*sql.Tx], riverUI http.Handler, mediaDir string, workerCount int, logger *slog.Logger) (*Server, http.Handler, error) {
 	tmpl, err := template.New("").Funcs(template.FuncMap{
 		"fmtDuration": fmtDuration,
 		"fmtSize":     fmtSize,
@@ -66,6 +66,9 @@ func newServer(db *sql.DB, riverClient *river.Client[*sql.Tx], mediaDir string, 
 	mux.HandleFunc("POST /jobs", s.handleCreateJob)
 	mux.HandleFunc("GET /partials/downloads", s.handleDownloadsPartial)
 	mux.HandleFunc("GET /download/{id}", s.handleDownload)
+	if riverUI != nil {
+		mux.Handle("/river/", riverUI)
+	}
 	return s, mux, nil
 }
 
