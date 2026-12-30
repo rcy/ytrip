@@ -130,8 +130,8 @@ func (w *RipWorker) rip(ctx context.Context, target string) (*ripResult, error) 
 		"--audio-quality", "0",
 		"--embed-metadata",
 		"-o", outputTemplate,
-		"--print", metaLinePrefix+"%(title)j\t%(uploader)j\t%(duration)j",
-		"--print", fileLinePrefix+"%(filepath)s",
+		"--print", "before_dl:"+metaLinePrefix+"%(title)j\t%(uploader)j\t%(duration)j",
+		"--print", "after_move:"+fileLinePrefix+"%(filepath)s",
 		target,
 	)
 	var stdout, stderr bytes.Buffer

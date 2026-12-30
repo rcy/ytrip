@@ -1,0 +1,10 @@
+.git
+.gitignore
+.air.toml
+bin
+data
+tmp
+ytrip
+*.db
+*.db-wal
+*.db-shm
